@@ -196,8 +196,6 @@ VIEWS = {
     "fw-groups": ("net:rest/firewallgroup", ["_id", "name", "group_type", "group_members"]),
     "settings": ("net:get/setting", ["_id", "key"]),
     "health": ("net:stat/health", ["subsystem", "status", "num_user", "wan_ip", "isp_name"]),
-    "events": ("net:stat/event", ["datetime", "key", "msg"]),
-    "alarms": ("net:stat/alarm", ["datetime", "key", "msg"]),
     "dns-records": ("v2:static-dns", ["_id", "key", "record_type", "value", "enabled"]),
     "traffic-rules": ("v2:trafficrules", ["_id", "description", "enabled", "action", "matching_target"]),
     "sysinfo": ("net:stat/sysinfo", ["name", "version", "hostname", "timezone"]),
@@ -383,6 +381,46 @@ def cmd_setup(c, a):
     print("Saved", CFG_PATH)
 
 
+LOG_CLASSES = ["all", "critical", "device-alert", "client-alert", "admin-activity",
+               "update-alert", "threat-alert"]
+
+
+def render_log(e):
+    """Fill {PLACEHOLDERS} in message_raw with parameter names."""
+    if e.get("updates") is not None and e.get("meta"):  # settings audit entry
+        m = e["meta"]
+        who = (e.get("admin") or {}).get("name") or m.get("actor", "?")
+        what = f"{m.get('collection')} '{m.get('display_property_value') or m.get('id')}'"
+        ch = "; ".join(f"{u.get('property_path') or u.get('property')}: {json.dumps(u.get('old_value'))} -> "
+                       f"{json.dumps(u.get('new_value'))}" for u in e["updates"])
+        return f"{who} {e.get('operation', 'changed').lower()} {what}" + (f": {ch}" if ch else "")
+    msg = e.get("message") or e.get("message_raw") or e.get("title_raw") or ""
+    params = e.get("parameters") or {}
+
+    def sub(m):
+        k = m.group(1)
+        v = params.get(k) or e.get(k.lower())  # admin-activity keeps them top-level
+        if isinstance(v, dict):
+            v = v.get("name") or v.get("id")
+        return str(v).lower() if k == "PLATFORM" and v else str(v or m.group(0))
+    import re
+    return re.sub(r"\{([A-Z0-9_]+)\}", sub, msg)
+
+
+def cmd_logs(c, a):
+    now = int(time.time() * 1000)
+    body = {"timestampFrom": now - int(a.hours * 3600 * 1000), "timestampTo": now,
+            "pageSize": max(a.limit, 1000) if a.where else a.limit, "pageNumber": 0}
+    res = c.request("POST", f"v2:system-log/{a.cls}", body)
+    rows = res.get("data", []) if isinstance(res, dict) else res
+    rows = filt(rows, a.where)[:a.limit]
+    if a.json:
+        return out_json(rows)
+    for e in rows:
+        ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.get("timestamp", 0) / 1000))
+        print(f"{ts}  {e.get('severity', ''):<8} {e.get('event') or e.get('key', ''):<28} {render_log(e)}")
+
+
 def cmd_whoami(c, a):
     auth = "api_key" if c.cfg.get("api_key") else "user/pass"
     print(f"host={c.cfg['host']} site={c.site} auth={auth}")
@@ -405,6 +443,14 @@ def main():
         if name == "settings":
             sp.add_argument("key", nargs="?", help="setting key, e.g. mgmt, dpi, ips, ntp")
         sp.set_defaults(fn=cmd_view)
+
+    sp = sub.add_parser("logs", help="system log (events, alerts, admin activity)")
+    sp.add_argument("cls", nargs="?", default="all", choices=LOG_CLASSES)
+    sp.add_argument("--hours", type=float, default=24, help="look back N hours (default 24)")
+    sp.add_argument("--limit", type=int, default=50)
+    sp.add_argument("--where", help="filter key=substr, e.g. event=WIRED")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_logs)
 
     sp = sub.add_parser("get", help="GET any path (see shortcuts)")
     sp.add_argument("path")
@@ -439,7 +485,7 @@ def main():
     sp.set_defaults(fn=cmd_devcmd)
 
     sp = sub.add_parser("backup", help="dump config collections to JSON files")
-    sp.add_argument("--dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups"))
+    sp.add_argument("--dir", default=os.path.join(os.path.dirname(os.path.realpath(__file__)), "backups"))
     sp.set_defaults(fn=cmd_backup)
 
     sp = sub.add_parser("setup", help="interactive first-time setup (host + credentials)")

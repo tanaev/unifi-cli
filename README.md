@@ -67,11 +67,21 @@ unifi devices                         # gateway, switches, APs
 unifi networks | wlans | portfwd | routes
 unifi fw-policies | fw-zones | fw-groups
 unifi dns-records | traffic-rules
-unifi health | events | alarms | sysinfo
+unifi health | sysinfo
 unifi settings                        # list setting sections
 unifi settings mgmt                   # one section as JSON
 unifi wlans --json                    # raw JSON instead of a table
 unifi clients --fields hostname,ip,mac
+```
+
+### Logs
+
+```sh
+unifi logs                            # system log, last 24h
+unifi logs device-alert --hours 72    # also: critical, client-alert, admin-activity,
+                                      #       update-alert, threat-alert
+unifi logs admin-activity             # who changed what, with old -> new values
+unifi logs --where event=ROAM --limit 20
 ```
 
 ### Any endpoint
