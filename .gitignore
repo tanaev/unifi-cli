@@ -1,0 +1,6 @@
+backups/
+__pycache__/
+*.pyc
+config.json
+session.json
+.DS_Store
